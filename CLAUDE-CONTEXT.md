@@ -182,6 +182,8 @@ Tableau `nav` en haut du fichier. `href: null` = parent non cliquable (dropdown 
 |---|---|
 | `/admin` + `/api/update-dates` | **Cloudflare Access** — application self-hosted, policy « Admin Nicolas » (Allow email = `nicolas.cornut@gmail.com`). 4 destinations : `admin` et `api/update-dates` sur www et apex. |
 | `src/middleware.ts` | En-têtes de sécurité sur toutes les réponses : CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy. |
+| `src/lib/access.ts` + middleware | **Revérifie le jeton Cloudflare Access** (`Cf-Access-Jwt-Assertion` : signature RS256, `aud`, `iss`, `exp`) sur `/admin` et `/api/*`, sinon 403. Indispensable : l'adresse `*.workers.dev` du Worker n'est pas couverte par Access. Les requêtes arrivant sur `*.workers.dev` sont en plus redirigées (301) vers www.nicolas-cornut.com. |
+| `api/update-dates.ts` | Vérifie l'origine (anti-CSRF), le Content-Type JSON, et valide les données (tableaux de chaînes, 60 dates max, 300 caractères max). |
 | CSP | Autorise : Spotify (`open.spotify.com`), Brevo (`9b68bf88.sibforms.com`), Google Fonts. Scripts/styles inline autorisés (`'unsafe-inline'`). ⚠️ Ajouter toute nouvelle source d'iframe/script ici sinon elle sera bloquée. |
 | `subscribe.ts` | Vérification d'origine + honeypot (voir Newsletter). |
 | Secrets | Chiffrés dans Cloudflare (wrangler secret), jamais dans le repo. `.env` gitignoré. |

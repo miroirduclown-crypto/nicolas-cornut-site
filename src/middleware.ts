@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from 'astro';
+import { verifyAccessJwt } from './lib/access';
 
 // Politique de sécurité du contenu (CSP) — autorise uniquement les sources légitimes
 const CSP = [
@@ -29,11 +30,38 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
 };
 
-export const onRequest: MiddlewareHandler = async (_ctx, next) => {
-  const response = await next();
-  // Ne pas toucher aux réponses de redirection Access ni aux types binaires
+const CANONICAL_ORIGIN = 'https://www.nicolas-cornut.com';
+
+// Back office : protégé par Cloudflare Access + vérification du jeton ici
+function isProtected(pathname: string): boolean {
+  const p = pathname.toLowerCase();
+  return p === '/admin' || p.startsWith('/admin/') || p.startsWith('/api/');
+}
+
+function withSecurityHeaders(response: Response): Response {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     if (!response.headers.has(k)) response.headers.set(k, v);
   }
   return response;
+}
+
+export const onRequest: MiddlewareHandler = async (ctx, next) => {
+  const { url, request } = ctx;
+
+  // L'adresse technique *.workers.dev contourne Cloudflare Access → renvoi vers le vrai domaine
+  if (url.hostname.endsWith('.workers.dev')) {
+    return withSecurityHeaders(new Response(null, { status: 301, headers: { Location: CANONICAL_ORIGIN + url.pathname + url.search } }));
+  }
+
+  const protectedPath = isProtected(url.pathname);
+  if (protectedPath && !import.meta.env.DEV && !(await verifyAccessJwt(request))) {
+    return withSecurityHeaders(new Response('Accès refusé.', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  }
+
+  const response = await next();
+  if (protectedPath) {
+    response.headers.set('Cache-Control', 'no-store');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  }
+  return withSecurityHeaders(response);
 };

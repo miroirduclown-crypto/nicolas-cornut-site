@@ -4,6 +4,25 @@ import { getEnv } from '../../lib/env';
 export const prerender = false;
 
 const FILE_PATH = 'src/data/dates.json';
+const ALLOWED_HOSTS = ['nicolas-cornut.com', 'www.nicolas-cornut.com', 'localhost'];
+const MAX_DATES = 60;
+const MAX_DATE_LENGTH = 300;
+
+// Anti-CSRF : l'enregistrement doit venir de la page /admin du site
+function sameOrigin(request: Request): boolean {
+  const src = request.headers.get('origin') || request.headers.get('referer') || '';
+  try {
+    return ALLOWED_HOSTS.includes(new URL(src).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isValidDates(value: unknown): value is string[] {
+  return Array.isArray(value)
+    && value.length <= MAX_DATES
+    && value.every((d) => typeof d === 'string' && d.length <= MAX_DATE_LENGTH);
+}
 
 // Décodage / encodage base64 compatibles UTF-8 (atob/btoa seuls corrompent les accents)
 function b64ToUtf8(b64: string): string {
@@ -36,7 +55,19 @@ export const POST: APIRoute = async ({ request }) => {
       return new Response(JSON.stringify({ ok: false, error: 'GITHUB_TOKEN manquant côté serveur.' }), { status: 500, headers });
     }
 
+    if (!sameOrigin(request) || !(request.headers.get('content-type') || '').includes('application/json')) {
+      return new Response(JSON.stringify({ ok: false, error: 'Requête non autorisée.' }), { status: 403, headers });
+    }
+
     const body = await request.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return new Response(JSON.stringify({ ok: false, error: 'Données invalides.' }), { status: 400, headers });
+    }
+    for (const value of Object.values(body)) {
+      if (!isValidDates(value)) {
+        return new Response(JSON.stringify({ ok: false, error: `Données invalides (${MAX_DATES} dates maximum, ${MAX_DATE_LENGTH} caractères par date).` }), { status: 400, headers });
+      }
+    }
 
     // Récupère le fichier actuel depuis GitHub
     const getRes = await fetch(
@@ -54,8 +85,8 @@ export const POST: APIRoute = async ({ request }) => {
 
     // Met à jour les dates
     for (const [key, value] of Object.entries(body)) {
-      if (current[key]) {
-        (current[key] as any).dates = value;
+      if (Object.hasOwn(current, key) && current[key] && typeof current[key] === 'object') {
+        (current[key] as any).dates = (value as string[]).map((d) => d.trim()).filter(Boolean);
       }
     }
 
@@ -90,6 +121,7 @@ export const POST: APIRoute = async ({ request }) => {
     return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 
   } catch (e) {
-    return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 500, headers });
+    console.error('update-dates', e);
+    return new Response(JSON.stringify({ ok: false, error: 'Erreur serveur.' }), { status: 500, headers });
   }
 };
