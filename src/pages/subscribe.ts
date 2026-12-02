@@ -58,7 +58,12 @@ export const POST: APIRoute = async ({ request }) => {
       },
       body: JSON.stringify({
         email,
-        attributes: { FIRSTNAME: (prenom as string | undefined)?.trim() || '' },
+        // Le prénom est envoyé sous les deux noms d'attribut possibles d'un compte Brevo
+        // (PRENOM pour un compte français, FIRSTNAME sinon) ; Brevo ignore celui qui n'existe pas.
+        attributes: {
+          PRENOM: (prenom as string | undefined)?.trim() || '',
+          FIRSTNAME: (prenom as string | undefined)?.trim() || '',
+        },
         listIds: [listId],
         updateEnabled: true,
       }),
