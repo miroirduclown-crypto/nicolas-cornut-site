@@ -125,6 +125,29 @@ const sections = [
       outline: none;
       border-color: #580213;
     }
+    .drag-handle {
+      width: 24px;
+      height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #bbb;
+      font-size: 18px;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+      flex-shrink: 0;
+    }
+    .drag-handle:hover { color: #580213; }
+    .dates-list li.dragging {
+      opacity: .85;
+      background: #fff;
+      box-shadow: 0 4px 14px rgba(0,0,0,.18);
+      position: relative;
+      z-index: 5;
+      cursor: grabbing;
+    }
+    .dates-list li.dragging .drag-handle { cursor: grabbing; }
     .btn-remove {
       background: none;
       border: 1px solid #ddd;
@@ -220,12 +243,14 @@ const sections = [
         <ul class="dates-list">
           {section.data.dates.map((date) => (
             <li>
+              <span class="drag-handle" title="Glisser pour réordonner">⠿</span>
               <textarea placeholder="Ex: Vendredi 10 avril – Journée à Paris" rows={1}>{date}</textarea>
               <button class="btn-remove" title="Supprimer">×</button>
             </li>
           ))}
           {section.data.dates.length === 0 && (
             <li>
+              <span class="drag-handle" title="Glisser pour réordonner">⠿</span>
               <textarea placeholder="Ex: Vendredi 10 avril – Journée à Paris" rows={1}></textarea>
               <button class="btn-remove" title="Supprimer">×</button>
             </li>
@@ -263,7 +288,7 @@ const sections = [
 
   function makeRow(value = '') {
     const li = document.createElement('li');
-    li.innerHTML = `<textarea placeholder="Ex: Vendredi 10 avril – Journée à Paris" rows="1">${value}</textarea><button class="btn-remove" title="Supprimer">×</button>`;
+    li.innerHTML = `<span class="drag-handle" title="Glisser pour réordonner">⠿</span><textarea placeholder="Ex: Vendredi 10 avril – Journée à Paris" rows="1">${value}</textarea><button class="btn-remove" title="Supprimer">×</button>`;
     const ta = li.querySelector('textarea') as HTMLTextAreaElement;
     ta.addEventListener('input', () => autoResize(ta));
     li.querySelector('.btn-remove')!.addEventListener('click', () => li.remove());
@@ -286,6 +311,48 @@ const sections = [
   // Supprimer une ligne (existantes)
   document.querySelectorAll('.btn-remove').forEach(btn => {
     btn.addEventListener('click', () => btn.closest('li')!.remove());
+  });
+
+  // Glisser-déposer pour réordonner (souris + tactile), via la poignée ⠿
+  document.addEventListener('pointerdown', (e) => {
+    const handle = (e.target as HTMLElement).closest('.drag-handle') as HTMLElement | null;
+    if (!handle) return;
+    const li = handle.closest('li') as HTMLLIElement;
+    const list = li.parentElement as HTMLElement;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    li.classList.add('dragging');
+    const grab = e.clientY - li.getBoundingClientRect().top;
+
+    const onMove = (ev: PointerEvent) => {
+      li.style.transform = '';
+      const natural = li.getBoundingClientRect().top;
+      const dy = ev.clientY - grab - natural;
+      li.style.transform = `translateY(${dy}px)`;
+      const box = li.getBoundingClientRect();
+      const mid = box.top + box.height / 2;
+      for (const other of Array.from(list.children) as HTMLElement[]) {
+        if (other === li) continue;
+        const r = other.getBoundingClientRect();
+        if (mid < r.top || mid > r.bottom) continue;
+        const liIsAfter = other.compareDocumentPosition(li) & Node.DOCUMENT_POSITION_FOLLOWING;
+        list.insertBefore(li, liIsAfter ? other : other.nextSibling);
+        li.style.transform = '';
+        const n2 = li.getBoundingClientRect().top;
+        li.style.transform = `translateY(${ev.clientY - grab - n2}px)`;
+        break;
+      }
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      li.classList.remove('dragging');
+      li.style.transform = '';
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
   });
 
   // Enregistrer
