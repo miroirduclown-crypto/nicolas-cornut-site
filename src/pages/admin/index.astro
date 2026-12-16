@@ -320,7 +320,7 @@ const sections = [
     const li = handle.closest('li') as HTMLLIElement;
     const list = li.parentElement as HTMLElement;
     e.preventDefault();
-    handle.setPointerCapture(e.pointerId);
+    document.body.style.userSelect = 'none';
     li.classList.add('dragging');
     const grab = e.clientY - li.getBoundingClientRect().top;
 
@@ -343,16 +343,31 @@ const sections = [
         break;
       }
     };
+    // Écouteurs sur window : déplacer la ligne dans le DOM fait perdre la capture du pointeur,
+    // donc le relâchement doit être détecté ailleurs que sur la poignée.
     const onUp = () => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointermove', onMoveGuard);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
+      document.body.style.userSelect = '';
       li.classList.remove('dragging');
       li.style.transform = '';
     };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
+    // Si le bouton a été relâché sans événement pointerup (hors fenêtre, etc.), on termine.
+    const onMoveGuard = (ev: PointerEvent) => {
+      if (ev.buttons === 0 && ev.pointerType === 'mouse') { onUp(); return; }
+      onMove(ev);
+    };
+    window.addEventListener('pointermove', onMoveGuard);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
+  });
+
+  // Empêche le glisser natif du navigateur (image fantôme) sur les lignes
+  document.addEventListener('dragstart', (e) => {
+    if ((e.target as HTMLElement).closest?.('.dates-list')) e.preventDefault();
   });
 
   // Enregistrer
