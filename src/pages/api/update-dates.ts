@@ -69,56 +69,60 @@ export const POST: APIRoute = async ({ request }) => {
       }
     }
 
-    // Récupère le fichier actuel depuis GitHub
-    const getRes = await fetch(
-      `https://api.github.com/repos/${GITHUB_REPO}/contents/${FILE_PATH}?ref=${GITHUB_BRANCH}`,
-      { headers: ghHeaders }
-    );
-    const fileData = await getRes.json() as { sha?: string; content?: string; message?: string };
+    // Lit le fichier, applique les dates et commite. En cas de conflit (sha périmé,
+    // lecture en cache juste après un enregistrement), on relit et on réessaie.
+    let lastError = 'Erreur inconnue.';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 800 * attempt));
 
-    if (!fileData.content || !fileData.sha) {
-      return new Response(JSON.stringify({ ok: false, error: `Lecture GitHub échouée : ${fileData.message || 'réponse invalide'}` }), { status: 500, headers });
-    }
+      const getRes = await fetch(
+        `https://api.github.com/repos/${GITHUB_REPO}/contents/${FILE_PATH}?ref=${GITHUB_BRANCH}&_=${Date.now()}`,
+        { headers: { ...ghHeaders, 'Cache-Control': 'no-cache' }, cache: 'no-store' }
+      );
+      const fileData = await getRes.json() as { sha?: string; content?: string; message?: string };
 
-    const currentJson = b64ToUtf8(fileData.content);
-    const current = JSON.parse(currentJson);
-
-    // Met à jour les dates
-    for (const [key, value] of Object.entries(body)) {
-      if (Object.hasOwn(current, key) && current[key] && typeof current[key] === 'object') {
-        (current[key] as any).dates = (value as string[]).map((d) => d.trim()).filter(Boolean);
+      if (!fileData.content || !fileData.sha) {
+        return new Response(JSON.stringify({ ok: false, error: `Lecture GitHub échouée : ${fileData.message || 'réponse invalide'}` }), { status: 500, headers });
       }
-    }
 
-    const newJson = JSON.stringify(current, null, 2);
-    const newContent = utf8ToB64(newJson);
+      const currentJson = b64ToUtf8(fileData.content);
+      const current = JSON.parse(currentJson);
 
-    // Rien n'a changé → pas de commit inutile
-    if (newJson === currentJson) {
-      return new Response(JSON.stringify({ ok: true, unchanged: true }), { status: 200, headers });
-    }
-
-    // Commit via l'API GitHub
-    const putRes = await fetch(
-      `https://api.github.com/repos/${GITHUB_REPO}/contents/${FILE_PATH}`,
-      {
-        method: 'PUT',
-        headers: { ...ghHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: 'Back office — mise à jour des dates',
-          content: newContent,
-          sha: fileData.sha,
-          branch: GITHUB_BRANCH,
-        }),
+      for (const [key, value] of Object.entries(body)) {
+        if (Object.hasOwn(current, key) && current[key] && typeof current[key] === 'object') {
+          (current[key] as any).dates = (value as string[]).map((d) => d.trim()).filter(Boolean);
+        }
       }
-    );
 
-    if (!putRes.ok) {
+      const newJson = JSON.stringify(current, null, 2);
+
+      // Rien n'a changé → pas de commit inutile
+      if (newJson === currentJson) {
+        return new Response(JSON.stringify({ ok: true, unchanged: true }), { status: 200, headers });
+      }
+
+      const putRes = await fetch(
+        `https://api.github.com/repos/${GITHUB_REPO}/contents/${FILE_PATH}`,
+        {
+          method: 'PUT',
+          headers: { ...ghHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: 'Back office — mise à jour des dates',
+            content: utf8ToB64(newJson),
+            sha: fileData.sha,
+            branch: GITHUB_BRANCH,
+          }),
+        }
+      );
+
+      if (putRes.ok) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+      }
       const err = await putRes.json() as { message?: string };
-      return new Response(JSON.stringify({ ok: false, error: err.message }), { status: 500, headers });
+      lastError = `GitHub ${putRes.status} : ${err.message || 'échec'}`;
+      if (putRes.status !== 409 && putRes.status !== 422) break;
     }
-
-    return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+    return new Response(JSON.stringify({ ok: false, error: lastError }), { status: 500, headers });
 
   } catch (e) {
     console.error('update-dates', e);
