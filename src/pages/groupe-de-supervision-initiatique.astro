@@ -1,7 +1,8 @@
 ---
 import Layout from '../components/layout/Layout.astro';
 import datesData from '../data/dates.json';
-const dates = datesData.supervision.dates;
+import { upcoming } from '../lib/dates';
+const dates = upcoming(datesData.supervision.dates);
 ---
 <Layout title="Groupe de supervision" description="Groupe de supervision initiatique en Gestalt-thérapie. Une demi-journée par mois, 4 personnes, engagement initial pour 4 séances.">
   <div class="page-content">

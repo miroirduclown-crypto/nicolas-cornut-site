@@ -1,7 +1,8 @@
 ---
 import Layout from '../../components/layout/Layout.astro';
 import datesData from '../../data/dates.json';
-const dates = datesData.groupe_continu.dates;
+import { upcoming } from '../../lib/dates';
+const dates = upcoming(datesData.groupe_continu.dates);
 ---
 <Layout title="Groupe Continu Psychothérapeutique" description="Groupe continu de psychothérapie Gestalt à Paris et en résidentiel à Verdelot. Un travail sur soi par des médiums artistiques : masques, argile, dessin.">
   <div class="page-content">

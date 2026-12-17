@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { getEnv } from '../../lib/env';
+import { archiveExpired } from '../../lib/dates';
 
 export const prerender = false;
 
@@ -59,13 +60,21 @@ export const POST: APIRoute = async ({ request }) => {
       return new Response(JSON.stringify({ ok: false, error: 'Requête non autorisée.' }), { status: 403, headers });
     }
 
+    // Corps : { dates?: { clé: string[] }, archive?: { clé: string[] } } — vide = simple archivage des dates passées
     const body = await request.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return new Response(JSON.stringify({ ok: false, error: 'Données invalides.' }), { status: 400, headers });
     }
-    for (const value of Object.values(body)) {
-      if (!isValidDates(value)) {
-        return new Response(JSON.stringify({ ok: false, error: `Données invalides (${MAX_DATES} dates maximum, ${MAX_DATE_LENGTH} caractères par date).` }), { status: 400, headers });
+    const wantedDates = (body.dates ?? {}) as Record<string, unknown>;
+    const wantedArchive = (body.archive ?? {}) as Record<string, unknown>;
+    for (const group of [wantedDates, wantedArchive]) {
+      if (!group || typeof group !== 'object' || Array.isArray(group)) {
+        return new Response(JSON.stringify({ ok: false, error: 'Données invalides.' }), { status: 400, headers });
+      }
+      for (const value of Object.values(group)) {
+        if (!isValidDates(value)) {
+          return new Response(JSON.stringify({ ok: false, error: `Données invalides (${MAX_DATES} dates maximum, ${MAX_DATE_LENGTH} caractères par date).` }), { status: 400, headers });
+        }
       }
     }
 
@@ -88,17 +97,29 @@ export const POST: APIRoute = async ({ request }) => {
       const currentJson = b64ToUtf8(fileData.content);
       const current = JSON.parse(currentJson);
 
-      for (const [key, value] of Object.entries(body)) {
+      const clean = (v: unknown) => (v as string[]).map((d) => d.trim()).filter(Boolean);
+      for (const [key, value] of Object.entries(wantedDates)) {
         if (Object.hasOwn(current, key) && current[key] && typeof current[key] === 'object') {
-          (current[key] as any).dates = (value as string[]).map((d) => d.trim()).filter(Boolean);
+          current[key].dates = clean(value);
         }
+      }
+      for (const [key, value] of Object.entries(wantedArchive)) {
+        if (Object.hasOwn(current, key) && current[key] && typeof current[key] === 'object') {
+          current[key].archive = clean(value);
+        }
+      }
+      // Les dates passées (toutes listes confondues) partent automatiquement dans l'archive
+      const archived = archiveExpired(current);
+      const sections: Record<string, { dates: string[]; archive: string[] }> = {};
+      for (const [key, v] of Object.entries<any>(current)) {
+        if (v && Array.isArray(v.dates)) sections[key] = { dates: v.dates, archive: Array.isArray(v.archive) ? v.archive : [] };
       }
 
       const newJson = JSON.stringify(current, null, 2);
 
       // Rien n'a changé → pas de commit inutile
       if (newJson === currentJson) {
-        return new Response(JSON.stringify({ ok: true, unchanged: true }), { status: 200, headers });
+        return new Response(JSON.stringify({ ok: true, unchanged: true, archived, sections }), { status: 200, headers });
       }
 
       const putRes = await fetch(
@@ -107,7 +128,7 @@ export const POST: APIRoute = async ({ request }) => {
           method: 'PUT',
           headers: { ...ghHeaders, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            message: 'Back office — mise à jour des dates',
+            message: archived > 0 && !Object.keys(wantedDates).length ? 'Back office — archivage des dates passées' : 'Back office — mise à jour des dates',
             content: utf8ToB64(newJson),
             sha: fileData.sha,
             branch: GITHUB_BRANCH,
@@ -116,7 +137,7 @@ export const POST: APIRoute = async ({ request }) => {
       );
 
       if (putRes.ok) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+        return new Response(JSON.stringify({ ok: true, archived, sections }), { status: 200, headers });
       }
       const err = await putRes.json() as { message?: string };
       lastError = `GitHub ${putRes.status} : ${err.message || 'échec'}`;

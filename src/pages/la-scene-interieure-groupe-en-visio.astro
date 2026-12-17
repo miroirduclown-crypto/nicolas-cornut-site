@@ -1,7 +1,8 @@
 ---
 import Layout from '../components/layout/Layout.astro';
 import datesData from '../data/dates.json';
-const dates = datesData.atelier_visio.dates;
+import { upcoming } from '../lib/dates';
+const dates = upcoming(datesData.atelier_visio.dates);
 ---
 <Layout title="La Scène intérieure – Groupe en visio" description="La Scène intérieure, groupe en visio depuis chez vous. Conditions de participation, tarif et prochaines dates.">
   <div class="page-content">
