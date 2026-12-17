@@ -1,7 +1,8 @@
 ---
 import Layout from '../components/layout/Layout.astro';
 import datesData from '../data/dates.json';
-const dates = datesData.journee_pratique.dates;
+import { upcoming } from '../lib/dates';
+const dates = upcoming(datesData.journee_pratique.dates);
 ---
 <Layout title="La Scène intérieure – Groupe en présentiel" description="La Scène intérieure, groupe en présentiel à Paris. Conditions de participation, tarif et prochaines dates.">
   <div class="page-content">

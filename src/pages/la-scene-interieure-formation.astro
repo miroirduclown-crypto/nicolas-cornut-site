@@ -1,7 +1,8 @@
 ---
 import Layout from '../components/layout/Layout.astro';
 import datesData from '../data/dates.json';
-const dates = datesData.scene_interieure_formation.dates;
+import { upcoming } from '../lib/dates';
+const dates = upcoming(datesData.scene_interieure_formation.dates);
 ---
 <Layout title="La Scène intérieure – Formation" description="Formation à la Scène intérieure pour les professionnels de la relation d'aide. Dispositif thérapeutique de groupe à la croisée du psychodrame et de la Gestalt-thérapie.">
   <div class="page-content">

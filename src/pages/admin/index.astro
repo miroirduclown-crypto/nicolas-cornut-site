@@ -148,6 +148,14 @@ const sections = [
       cursor: grabbing;
     }
     .dates-list li.dragging .drag-handle { cursor: grabbing; }
+    .archive { margin-top: 20px; border-top: 1px solid #f0f0f0; padding-top: 12px; }
+    .archive summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #666; }
+    .archive summary:hover { color: #580213; }
+    .archive-hint { font-size: 12px; color: #999; margin: 8px 0 10px; }
+    .archive-list { list-style: none; margin: 0; padding: 0; }
+    .archive-list li { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; padding: 6px 10px; background: #fafafa; border-radius: 3px; color: #777; font-size: 13px; }
+    .archive-list li span { flex: 1; white-space: pre-line; }
+    .archive-empty { font-size: 13px; color: #aaa; font-style: italic; }
     .btn-remove {
       background: none;
       border: 1px solid #ddd;
@@ -257,6 +265,15 @@ const sections = [
           )}
         </ul>
         <button class="btn-add" data-section={section.key}>+ Ajouter une date</button>
+        <details class="archive">
+          <summary>📁 Dates passées (<span class="archive-count">{(section.data.archive ?? []).length}</span>)</summary>
+          <p class="archive-hint">Les dates passées sont déplacées ici automatiquement. Vous pouvez les supprimer définitivement avec ×, puis « Enregistrer ».</p>
+          <ul class="archive-list">
+            {(section.data.archive ?? []).map((date) => (
+              <li><span>{date}</span><button class="btn-remove" title="Supprimer définitivement">×</button></li>
+            ))}
+          </ul>
+        </details>
       </div>
       <div class="section-footer">
         <button class="btn-save" data-section={section.key}>Enregistrer</button>
@@ -309,7 +326,7 @@ const sections = [
   });
 
   // Supprimer une ligne (existantes)
-  document.querySelectorAll('.btn-remove').forEach(btn => {
+  document.querySelectorAll('.dates-list .btn-remove').forEach(btn => {
     btn.addEventListener('click', () => btn.closest('li')!.remove());
   });
 
@@ -370,13 +387,78 @@ const sections = [
     if ((e.target as HTMLElement).closest?.('.dates-list')) e.preventDefault();
   });
 
+  // Archive : supprimer définitivement une ligne (appliqué à l'enregistrement)
+  function updateArchiveCount(card: Element) {
+    const n = card.querySelectorAll('.archive-list li').length;
+    card.querySelector('.archive-count')!.textContent = String(n);
+  }
+  document.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('.archive-list .btn-remove');
+    if (!btn) return;
+    const card = btn.closest('.section-card')!;
+    btn.closest('li')!.remove();
+    updateArchiveCount(card);
+  });
+
+  // Affiche l'état renvoyé par le serveur (listes + archives)
+  function renderSection(key: string, state: { dates: string[]; archive: string[] }) {
+    const card = document.querySelector(`.section-card[data-key="${key}"]`);
+    if (!card) return;
+    const list = card.querySelector('.dates-list')!;
+    list.innerHTML = '';
+    const values = state.dates.length ? state.dates : [''];
+    for (const v of values) {
+      const li = makeRow('');
+      const ta = li.querySelector('textarea') as HTMLTextAreaElement;
+      ta.value = v;
+      list.appendChild(li);
+      autoResize(ta);
+    }
+    const arch = card.querySelector('.archive-list')!;
+    arch.innerHTML = '';
+    for (const v of state.archive) {
+      const li = document.createElement('li');
+      const span = document.createElement('span');
+      span.textContent = v;
+      const rm = document.createElement('button');
+      rm.className = 'btn-remove';
+      rm.title = 'Supprimer définitivement';
+      rm.textContent = '×';
+      li.append(span, rm);
+      arch.appendChild(li);
+    }
+    updateArchiveCount(card);
+  }
+  function renderAll(sections: Record<string, { dates: string[]; archive: string[] }>) {
+    for (const [key, state] of Object.entries(sections)) renderSection(key, state);
+  }
+
+  // À l'ouverture : archive les dates passées et affiche l'état à jour (même juste après un enregistrement)
+  let touched = false;
+  document.addEventListener('input', () => { touched = true; });
+  (async () => {
+    try {
+      const res = await fetch('/api/update-dates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const data = await res.json();
+      if (data.ok && data.sections && !touched) {
+        renderAll(data.sections);
+        if (data.archived > 0) showToast(`📁 ${data.archived} date(s) passée(s) archivée(s)`);
+      }
+    } catch {}
+  })();
+
   // Enregistrer
   document.querySelectorAll('.btn-save').forEach(btn => {
     btn.addEventListener('click', async () => {
       const key = (btn as HTMLElement).dataset.section!;
       const card = document.querySelector(`.section-card[data-key="${key}"]`)!;
-      const textareas = card.querySelectorAll('textarea') as NodeListOf<HTMLTextAreaElement>;
+      const textareas = card.querySelectorAll('.dates-list textarea') as NodeListOf<HTMLTextAreaElement>;
       const dates = Array.from(textareas).map(t => t.value.trim()).filter(Boolean);
+      const archive = Array.from(card.querySelectorAll('.archive-list li span')).map(sp => (sp.textContent || '').trim()).filter(Boolean);
 
       (btn as HTMLButtonElement).disabled = true;
       (btn as HTMLButtonElement).textContent = 'Enregistrement…';
@@ -385,11 +467,12 @@ const sections = [
         const res = await fetch('/api/update-dates', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ [key]: dates }),
+          body: JSON.stringify({ dates: { [key]: dates }, archive: { [key]: archive } }),
         });
         const data = await res.json();
         if (data.ok) {
-          showToast('✅ Dates enregistrées !');
+          if (data.sections && data.sections[key]) renderSection(key, data.sections[key]);
+          showToast(data.archived > 0 ? `✅ Enregistré — ${data.archived} date(s) passée(s) archivée(s)` : '✅ Dates enregistrées !');
         } else {
           showToast('❌ Erreur : ' + data.error, true);
         }
